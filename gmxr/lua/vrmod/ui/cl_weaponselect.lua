@@ -645,7 +645,8 @@ end
 function VRUtilWeaponMenuOpen()
 	if open then return end
 	open = true
-	if cv_style:GetInt() == 1 then
+	local cv_style = GetConVar("vrmod_weaponmenu_style")
+	if cv_style and cv_style:GetInt() == 1 then
 		OpenGrid()
 	else
 		OpenWheel()

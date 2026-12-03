@@ -123,10 +123,13 @@ typedef uint32_t (REMIX_CALL *RemixXrIsActive)(void);
 typedef int (REMIX_CALL *RemixXrGetHandles)(RemixXrHandles*);
 typedef int (REMIX_CALL *RemixXrBeginFrame)(RemixXrFrame*);
 typedef int (REMIX_CALL *RemixXrSetUnits)(float);
+typedef int (REMIX_CALL *RemixXrClaimSession)(uint32_t*);
 bool                    g_remix = false;           // the instance and session are OpenRemix's
 RemixXrHandles          g_remixHandles{};
 RemixXrBeginFrame       g_remixBeginFrame = nullptr;
 RemixXrSetUnits         g_remixSetUnits = nullptr;
+RemixXrGetHandles       g_remixGetHandles = nullptr;
+RemixXrClaimSession     g_remixClaimSession = nullptr; // absent in older remix.dll
 
 // Whether OpenRemix is loaded with its XR session up; fills g_remixHandles.
 static bool RemixDetect() {
@@ -138,6 +141,7 @@ static bool RemixDetect() {
 		RemixXrGetHandles getHandles = (RemixXrGetHandles) GetProcAddress(remix, "remixapi_XrGetHandlesEXT");
 		g_remixBeginFrame = (RemixXrBeginFrame) GetProcAddress(remix, "remixapi_XrBeginFrameEXT");
 		g_remixSetUnits = (RemixXrSetUnits) GetProcAddress(remix, "remixapi_XrSetUnitsPerMeterEXT");
+		g_remixClaimSession = (RemixXrClaimSession) GetProcAddress(remix, "remixapi_XrClaimSessionEXT");
 	#else
 		void* remix = dlopen("libremix.so", RTLD_NOW | RTLD_NOLOAD);
 		if (remix == NULL)
@@ -146,7 +150,9 @@ static bool RemixDetect() {
 		RemixXrGetHandles getHandles = (RemixXrGetHandles) dlsym(remix, "remixapi_XrGetHandlesEXT");
 		g_remixBeginFrame = (RemixXrBeginFrame) dlsym(remix, "remixapi_XrBeginFrameEXT");
 		g_remixSetUnits = (RemixXrSetUnits) dlsym(remix, "remixapi_XrSetUnitsPerMeterEXT");
+		g_remixClaimSession = (RemixXrClaimSession) dlsym(remix, "remixapi_XrClaimSessionEXT");
 	#endif
+	g_remixGetHandles = getHandles;
 	if (!isActive || !getHandles || !g_remixBeginFrame || !isActive())
 		return false;
 	g_remixHandles = RemixXrHandles{};
@@ -1009,6 +1015,21 @@ void InitializeSession(GarrysMod::Lua::ILuaBase *LUA) {
 	if (g_remix)
 	{
 		// OpenRemix began it on its Vulkan device and ends each frame.
+		// Action sets attach once per session: a VR restart (or a map
+		// change, which reloads this module) claims a fresh one.
+		if (g_remixClaimSession)
+		{
+			uint32_t renewed = 0;
+			if (g_remixClaimSession(&renewed) != 0)
+				LUA->ThrowError("XRMod Error: OpenRemix could not provide an XR session");
+			if (renewed)
+			{
+				g_remixHandles = RemixXrHandles{};
+				g_remixHandles.structSize = sizeof(RemixXrHandles);
+				if (g_remixGetHandles(&g_remixHandles) != 0 || g_remixHandles.session == 0)
+					LUA->ThrowError("XRMod Error: OpenRemix's renewed XR session is unavailable");
+			}
+		}
 		g_Session = (XrSession) g_remixHandles.session;
 		g_SessionStarted = true;
 	}
@@ -1700,6 +1721,15 @@ LUA_FUNCTION(UpdatePosesAndActions) {
 	syncInfo.activeActionSets = g_activeActionSets;
 
 	XrResult result = xrSyncActions(g_Session,&syncInfo);
+	if(XR_FAILED(result) && g_remix)
+	{
+		// Keep rendering: a throw here ends the frame's Lua before the view.
+		static XrResult reported = XR_SUCCESS;
+		if (result != reported)
+			PrintConsoleText(GetResultString("XRMod: Failed to sync actions (%s)",result),LUA);
+		reported = result;
+		return 0;
+	}
 	if(XR_FAILED(result))
 		LUA->ThrowError(GetResultString("XRMod Error: Failed to sync actions (%s)",result));
 

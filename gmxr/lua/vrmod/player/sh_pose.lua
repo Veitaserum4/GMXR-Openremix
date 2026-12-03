@@ -1,3 +1,6 @@
+-- The pose relay's net message (also its hook, timer and callback id).
+local NET = "vrmod_pose"
+
 local cvEnabled = CreateConVar("vrmod_sv_poses", "1", {FCVAR_ARCHIVE, FCVAR_REPLICATED}, "Allow VR players to play playermodel animations (poses)", 0, 1)
 
 if SERVER then

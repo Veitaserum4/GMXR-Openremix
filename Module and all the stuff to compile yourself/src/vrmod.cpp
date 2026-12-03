@@ -92,6 +92,68 @@ XrSystemId              g_SystemId = XR_NULL_SYSTEM_ID;
 XrSpace					g_SpaceStage = XR_NULL_HANDLE;
 XrSpace					g_SpaceView = XR_NULL_HANDLE;
 
+// OpenRemix mode (OpenRemix's remix_xr_ext.h). When the game renders through
+// OpenRemix (Garry's Mod RTX) with rtx.native.xr.enable, the renderer owns the
+// OpenXR instance and session: it traces the world once, resolves both eyes and
+// submits them itself. The module then borrows its instance and session (the
+// same openxr_loader in the process) for input and poses, makes no D3D11
+// device, hooks no texture and submits nothing. Lua renders one view at the
+// head (VRMOD_IsOpenRemix) instead of two eyes.
+typedef struct RemixXrHandles {
+	uint32_t structSize;
+	uint64_t instance, session, systemId, space;
+	void* getInstanceProcAddr;
+	uint32_t eyeWidth, eyeHeight;
+	uint32_t extensionCount;
+	const char* const* extensions;
+} RemixXrHandles;
+typedef struct RemixXrFrame {
+	uint32_t structSize;
+	int64_t displayTime;
+	uint32_t shouldRender;
+	float views[2][11];
+	float head[7];
+} RemixXrFrame;
+#ifdef _WIN32
+	#define REMIX_CALL __stdcall
+#else
+	#define REMIX_CALL
+#endif
+typedef uint32_t (REMIX_CALL *RemixXrIsActive)(void);
+typedef int (REMIX_CALL *RemixXrGetHandles)(RemixXrHandles*);
+typedef int (REMIX_CALL *RemixXrBeginFrame)(RemixXrFrame*);
+typedef int (REMIX_CALL *RemixXrSetUnits)(float);
+bool                    g_remix = false;           // the instance and session are OpenRemix's
+RemixXrHandles          g_remixHandles{};
+RemixXrBeginFrame       g_remixBeginFrame = nullptr;
+RemixXrSetUnits         g_remixSetUnits = nullptr;
+
+// Whether OpenRemix is loaded with its XR session up; fills g_remixHandles.
+static bool RemixDetect() {
+	#ifdef _WIN32
+		HMODULE remix = GetModuleHandleA("remix.dll");
+		if (remix == NULL)
+			return false;
+		RemixXrIsActive isActive = (RemixXrIsActive) GetProcAddress(remix, "remixapi_XrIsActiveEXT");
+		RemixXrGetHandles getHandles = (RemixXrGetHandles) GetProcAddress(remix, "remixapi_XrGetHandlesEXT");
+		g_remixBeginFrame = (RemixXrBeginFrame) GetProcAddress(remix, "remixapi_XrBeginFrameEXT");
+		g_remixSetUnits = (RemixXrSetUnits) GetProcAddress(remix, "remixapi_XrSetUnitsPerMeterEXT");
+	#else
+		void* remix = dlopen("libremix.so", RTLD_NOW | RTLD_NOLOAD);
+		if (remix == NULL)
+			return false;
+		RemixXrIsActive isActive = (RemixXrIsActive) dlsym(remix, "remixapi_XrIsActiveEXT");
+		RemixXrGetHandles getHandles = (RemixXrGetHandles) dlsym(remix, "remixapi_XrGetHandlesEXT");
+		g_remixBeginFrame = (RemixXrBeginFrame) dlsym(remix, "remixapi_XrBeginFrameEXT");
+		g_remixSetUnits = (RemixXrSetUnits) dlsym(remix, "remixapi_XrSetUnitsPerMeterEXT");
+	#endif
+	if (!isActive || !getHandles || !g_remixBeginFrame || !isActive())
+		return false;
+	g_remixHandles = RemixXrHandles{};
+	g_remixHandles.structSize = sizeof(RemixXrHandles);
+	return getHandles(&g_remixHandles) == 0 && g_remixHandles.instance != 0;
+}
+
 actionSet               g_actionSets[MAX_ACTIONSETS];
 int                     g_actionSetCount = 0;
 XrActiveActionSet       g_activeActionSets[MAX_ACTIONSETS];
@@ -521,6 +583,27 @@ void PrintConsoleText(const char* str, GarrysMod::Lua::ILuaBase *LUA) {
 }
 
 XrResult RefreshInstance() {
+	if (RemixDetect())
+	{
+		g_remix = true;
+		g_Instance = (XrInstance) g_remixHandles.instance;
+		static const struct { const char* name; bool* flag; } remixOpt[] = {
+			{ XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME, &g_hasTrackerExtension },
+			{ XR_EXT_HAND_TRACKING_EXTENSION_NAME,             &g_hasHandTracking },
+			{ XR_VALVE_FRAME_CONTROLLER_EXT_NAME,              &g_hasFrameController },
+			{ XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME,      &g_hasEyeGazeExt },
+		};
+		for(const auto& o : remixOpt)
+		{
+			*o.flag = false;
+			for(uint32_t i = 0; i < g_remixHandles.extensionCount; i++)
+				if(strcmp(g_remixHandles.extensions[i], o.name) == 0)
+					*o.flag = true;
+		}
+		SetupPrototypeFunctions();
+		return XR_SUCCESS;
+	}
+	g_remix = false;
 	// Required: graphics binding and clock conversion (plus debug utils)
 	const char* exts[8];
 	uint32_t n = 0;
@@ -624,6 +707,15 @@ bool CreateDebugMessenger(GarrysMod::Lua::ILuaBase *LUA)
 void DestroyInstance() {
 	if(g_Instance == XR_NULL_HANDLE)
 		return;
+	if(g_remix)
+	{
+		// OpenRemix's: only forgotten here.
+		g_Instance = XR_NULL_HANDLE;
+		g_SystemId = XR_NULL_SYSTEM_ID;
+		g_remix = false;
+		ClearPrototypeFunctions();
+		return;
+	}
 
 	#ifdef DEBUG
 		if(debugGlobalMessenger != XR_NULL_HANDLE)
@@ -665,6 +757,13 @@ void ClearSession(GarrysMod::Lua::ILuaBase *LUA) {
 		g_skelLinked[i] = false;
 	}
 
+	if(g_Session != XR_NULL_HANDLE && g_remix)
+	{
+		// OpenRemix's session: it keeps running; only the module's objects on
+		// it (spaces, actions) go below.
+		g_Session = XR_NULL_HANDLE;
+		g_SessionStarted = false;
+	}
 	if(g_Session != XR_NULL_HANDLE)
 	{
 		// Polite OpenXR exit handshake: request exit, drain events until the
@@ -906,7 +1005,16 @@ void InitializeSession(GarrysMod::Lua::ILuaBase *LUA) {
 	XrSessionCreateInfo createInfo{XR_TYPE_SESSION_CREATE_INFO};
 	createInfo.createFlags = 0;
 
-	XrResult result = GetGraphicsRequirements();
+	XrResult result = XR_SUCCESS;
+	if (g_remix)
+	{
+		// OpenRemix began it on its Vulkan device and ends each frame.
+		g_Session = (XrSession) g_remixHandles.session;
+		g_SessionStarted = true;
+	}
+	else
+	{
+	result = GetGraphicsRequirements();
 	if(result != XR_SUCCESS)
 		LUA->ThrowError(GetResultString("XRMod Error: Failed to retrieve graphics requirements (%s)",result));
 
@@ -924,6 +1032,7 @@ void InitializeSession(GarrysMod::Lua::ILuaBase *LUA) {
 	result = xrCreateSession(g_Instance, &createInfo, &g_Session);
 	if (result != XR_SUCCESS)
 		LUA->ThrowError(GetResultString("XRMod Error: Failed to create session (%s)",result));
+	}
 
 	XrReferenceSpaceCreateInfo spaceCreateInfo{XR_TYPE_REFERENCE_SPACE_CREATE_INFO,nullptr};
 	spaceCreateInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_STAGE;
@@ -934,7 +1043,7 @@ void InitializeSession(GarrysMod::Lua::ILuaBase *LUA) {
 
 	result = xrCreateReferenceSpace(g_Session,&spaceCreateInfo,&g_SpaceStage);
 	if (result != XR_SUCCESS) {
-		xrDestroySession(g_Session);
+		if (!g_remix) xrDestroySession(g_Session);
 		g_Session = XR_NULL_HANDLE;
 		LUA->ThrowError(GetResultString("XRMod Error: Failed to create stage reference space (%s)",result));
 	}
@@ -944,7 +1053,7 @@ void InitializeSession(GarrysMod::Lua::ILuaBase *LUA) {
 
 	result = xrCreateReferenceSpace(g_Session,&spaceCreateInfo,&g_SpaceView);
 	if (result != XR_SUCCESS) {
-		xrDestroySession(g_Session);
+		if (!g_remix) xrDestroySession(g_Session);
 		g_Session = XR_NULL_HANDLE;
 		LUA->ThrowError(GetResultString("XRMod Error: Failed to create view reference space (%s)",result));
 	}
@@ -1032,6 +1141,13 @@ LUA_FUNCTION(Init) {
 			DestroyInstance();
 			LUA->ThrowError("XRMod Error: Failed to get system info. Is your HMD connected?");
 		}
+	}
+
+	if (g_remix)
+	{
+		InitializeSession(LUA);
+		PrintConsoleText("XRMod: rendering through OpenRemix (its OpenXR session)", LUA);
+		return 0;
 	}
 
 	#ifdef _WIN32
@@ -1782,6 +1898,13 @@ LUA_FUNCTION(GetActions) {
 	return 2;
 }
 LUA_FUNCTION(ShareTextureBegin) {
+	if (g_remix)
+	{
+		ResolveTextureDims(LUA, LUA->IsType(1, GarrysMod::Lua::Type::NUMBER) ? (int)LUA->GetNumber(1) : 100);
+		LUA->PushNumber(g_TextureWidth);
+		LUA->PushNumber(g_TextureHeight);
+		return 2;
+	}
 	// A previous attempt may have died with the hook still armed; restore before
 	// reading the original bytes back, or we would save the patch as "original".
 	UnpatchCreateTexture();
@@ -1831,6 +1954,8 @@ LUA_FUNCTION(ShareTextureBegin) {
 }
 
 LUA_FUNCTION(ShareTextureFinish) {
+	if (g_remix)
+		return 0; // OpenRemix renders and submits the eyes
 	// The render target exists by now, so any still-armed hook is stale whether
 	// it fired or not -- and every path below can throw.
 	UnpatchCreateTexture();
@@ -1949,6 +2074,8 @@ uint8_t PollEvents(GarrysMod::Lua::ILuaBase *LUA) {
 // submit without blocking; the query is polled to completion right before the
 // copy that consumes the shared texture.
 void IssueEventQuery() {
+	if (g_pD3D9Device == NULL)
+		return;
 	if (g_pEventQuery == NULL)
 		g_pD3D9Device->CreateQuery(D3DQUERYTYPE_EVENT, &g_pEventQuery);
 	if (g_pEventQuery != NULL)
@@ -2175,7 +2302,34 @@ void SubmitFrame(const XrView* views, XrTime displayTime, uint32_t srcY, GarrysM
 		LUA->ThrowError(GetResultString("XRMod Error: xrEndFrame failed (%s)",result));
 }
 
+// OpenRemix mode: OpenRemix waits for and begins the frame (and ends it at
+// the game's Present); the game renders one view at the head.
+static int RemixRenderLoop(GarrysMod::Lua::ILuaBase* LUA) {
+	RemixXrFrame frame{};
+	frame.structSize = sizeof(frame);
+	if (g_remixBeginFrame(&frame) != 0 || !frame.shouldRender) {
+		LUA->PushBool(true);
+		return 1;
+	}
+	g_FrameState.predictedDisplayTime = frame.displayTime;
+	g_FrameState.shouldRender = XR_TRUE;
+
+	XrViewLocateInfo viewLocateInfo{XR_TYPE_VIEW_LOCATE_INFO,nullptr};
+	viewLocateInfo.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+	viewLocateInfo.displayTime = frame.displayTime;
+	viewLocateInfo.space = g_SpaceStage;
+	XrViewState viewState{XR_TYPE_VIEW_STATE,nullptr};
+	uint32_t viewCountOutput = 0;
+	XrView views[2] = { {XR_TYPE_VIEW,nullptr},{XR_TYPE_VIEW,nullptr} };
+	if(XR_SUCCEEDED(xrLocateViews(g_Session,&viewLocateInfo,&viewState,2,&viewCountOutput,views)))
+		CallInGameRenderFunc(views, 0.0, LUA);
+	LUA->PushBool(true);
+	return 1;
+}
+
 LUA_FUNCTION(DoRenderLoop) {
+	if (g_remix)
+		return RemixRenderLoop(LUA);
 	uint8_t pollResult = PollEvents(LUA);
 	if(pollResult > 0) {
 		LUA->PushBool(pollResult != 2); // false tells lua to shut down
@@ -2340,6 +2494,21 @@ LUA_FUNCTION(GetEyeGaze) {
 	LUA->PushNumber(-2.0 * (q.x * q.z + q.w * q.y));
 	LUA->PushNumber( 2.0 * (q.w * q.x - q.y * q.z));
 	return 2;
+}
+
+// VRMOD_IsOpenRemix() -> whether OpenRemix renders the eyes (its XR session).
+LUA_FUNCTION(IsOpenRemix) {
+	LUA->PushBool(g_remix || RemixDetect());
+	return 1;
+}
+
+// VRMOD_SetRemixUnitsPerMeter(units): the game units per tracked meter
+// (g_VR.scale), with which OpenRemix places the eyes beside the head.
+LUA_FUNCTION(SetRemixUnitsPerMeter) {
+	double units = LUA->CheckNumber(1);
+	if (g_remixSetUnits && units > 0)
+		g_remixSetUnits((float)units);
+	return 0;
 }
 
 LUA_FUNCTION(Shutdown) {
@@ -3080,6 +3249,8 @@ GMOD_MODULE_OPEN(){
 		{ "TrackerGetPoses", TrackerGetPoses },
 		{ "TrackerActive", TrackerActive },
 		{ "TrackerSetOrigin", TrackerSetOrigin },
+		{ "IsOpenRemix", IsOpenRemix },
+		{ "SetRemixUnitsPerMeter", SetRemixUnitsPerMeter },
 	};
 
 	LUA->PushSpecial(GarrysMod::Lua::SPECIAL_GLOB);

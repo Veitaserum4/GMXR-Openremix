@@ -853,13 +853,45 @@ if _xrPoseLeft and _xrPoseRight then
 		local pl = LocalPlayer()
 		local di = g_VR.displayInfo
 
-		g_VR.view.offcenter = nil
-		g_VR.view.x = 0
-		g_VR.view.y = 0
-		g_VR.view.w = g_VR.rtWidth / 2
-		g_VR.view.h = g_VR.rtHeight
-		DrawEyeFull(true, di)
-		DrawEyeFull(false, di)
+		if g_VR.openremix then
+			-- OpenRemix renders the eyes (VRMOD_IsOpenRemix): one view at the
+			-- head, to the back buffer. It traces that view once, wide enough
+			-- for both eyes, and places each eye beside it from the headset's
+			-- own IPD, so the camera must be exactly the tracked head.
+			local headAng = g_VR.view.angles
+			if _rawHmdPose and not g_VR._ragViewAng then
+				local _, a = LocalToWorld(vector_origin, _rawHmdPose:GetAngles(), g_VR.origin, g_VR.originAngle)
+				headAng = a
+			end
+			g_VR.view.angles = headAng
+			g_VR.eyePosLeft, g_VR.eyePosRight = g_VR.view.origin, g_VR.view.origin
+			g_VR.eyeAngLeft, g_VR.eyeAngRight = headAng, headAng
+			if VRMOD_SetRemixUnitsPerMeter then VRMOD_SetRemixUnitsPerMeter(g_VR.scale) end
+			g_VR.view.offcenter = nil
+			g_VR.view.x, g_VR.view.y = 0, 0
+			g_VR.view.w, g_VR.view.h = ScrW(), ScrH()
+			-- Culling only: OpenRemix replaces the projection with one that
+			-- covers both eyes.
+			g_VR.view.fov = 130
+			g_VR.view.viewmodelfov = 130
+			g_VR.view.aspect = ScrW() / ScrH()
+			g_VR.view.aspectratio = ScrW() / ScrH()
+			hook.Run("VRMod_PreRender")
+			if vrmod.utils.UpdateViewModel then vrmod.utils.UpdateViewModel() end
+			local hp = g_VR.handsPrime
+			if hp then hp() end
+			g_VR.eyeRendering = true
+			render.RenderView(g_VR.view)
+			g_VR.eyeRendering = false
+		else
+			g_VR.view.offcenter = nil
+			g_VR.view.x = 0
+			g_VR.view.y = 0
+			g_VR.view.w = g_VR.rtWidth / 2
+			g_VR.view.h = g_VR.rtHeight
+			DrawEyeFull(true, di)
+			DrawEyeFull(false, di)
+		end
 
 		-- Death cam (cl_rendering) times its fade from deathTime; clear it on
 		-- respawn. The red death tint that used to be painted here is gone.
@@ -1128,7 +1160,7 @@ end
 				return true
 			end
 			-- Skipped while the spectator view owns the desktop: it paints over it
-			if convars.vrmod_desktopview:GetInt() > 1 and not g_VR.specCamDesktop then
+			if convars.vrmod_desktopview:GetInt() > 1 and not g_VR.specCamDesktop and not g_VR.openremix then
 				-- Shared RT is 3 frames tall; sample only the band rendered this
 				-- frame (_bandY / frameHeight) and squeeze the vertical crop into it.
 				local band = g_VR.rtHeight > 0 and (_bandY / g_VR.rtHeight) or 0
@@ -1253,8 +1285,17 @@ end
 	function VRUtilClientStart()
 		if not PerformStartup() then return end
 		local mcoreOn = ApplyPerformanceConvars()
+		g_VR.openremix = VRMOD_IsOpenRemix and VRMOD_IsOpenRemix() or false
+		if g_VR.openremix then
+			-- OpenRemix pairs each frame's begin (in RenderScene) with the
+			-- game's Present: both on one thread.
+			RunConsoleCommand("gmod_mcore_test", "0")
+			RunConsoleCommand("mat_queue_mode", "0")
+			mcoreOn = false
+			vrmod.logger.Info("Rendering through OpenRemix")
+		end
 		local w, h = 0, 0
-		if VRMOD_ResizeEngineRTs and cv_engine_rts:GetBool() then w, h = VRMOD_GetRecommendedDims() end
+		if VRMOD_ResizeEngineRTs and cv_engine_rts:GetBool() and not g_VR.openremix then w, h = VRMOD_GetRecommendedDims() end
 		ResizeEngineRTs(w, h, function()
 			if SetupRenderTargets() == false then return end
 			SetupActions()

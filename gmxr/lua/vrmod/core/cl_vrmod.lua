@@ -1133,6 +1133,21 @@ end
 			_bandY = bandY or 0
 			_xrPoseLeft, _xrPoseRight = poseLeft, poseRight
 			if g_VR.pauseReason then DrawPauseCard(g_VR.pauseReason) return end
+			if g_VR.openremix then
+				-- An error in a frame's update shows in the Problems menu but
+				-- doesn't cost the frame its view (the headset would hold the
+				-- runtime's last image: the sky).
+				xpcall(function()
+					VRMOD_UpdatePosesAndActions()
+					UpdateTracking()
+					UpdateCollisionsAndWepPos()
+					HandleInput()
+					VRUtilNetUpdateLocalPly()
+					UpdateViewFromEntity()
+				end, ErrorNoHaltWithStack)
+				PerformRenderViews()
+				return
+			end
 			VRMOD_UpdatePosesAndActions()
 			UpdateTracking()
 			UpdateCollisionsAndWepPos()

@@ -137,6 +137,8 @@ function U.RefreshViewModelMuzzle(vm)
         return
     end
     vm:InvalidateBoneCache()
+    -- The viewmodel's own pose (UpdateViewModelPos placed it already).
+    local pos, ang = vm:GetPos(), vm:GetAngles()
     local rigid = rigidOn
     local mdl = vm:GetModel()
     local m = rigid and muzLocal[mdl]

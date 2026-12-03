@@ -21,7 +21,7 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -57,7 +57,7 @@ jobs:
           Copy-Item "$env:RUNNER_TEMP/openxr/x64/bin/openxr_loader.dll" "$root/bin/win64/"
           Compress-Archive -Path "$root/*" -DestinationPath GMXR-OpenRemix-win64.zip
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: GMXR-OpenRemix-win64
           path: package/

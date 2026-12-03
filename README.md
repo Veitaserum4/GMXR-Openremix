@@ -18,23 +18,26 @@ Get `GMXR-OpenRemix-win64.zip` from [Releases](../../releases), or the latest bu
 
 | Path in the zip | What |
 |---|---|
-| `garrysmod/addons/gmxr-openremix/` | GMXR's Lua with the OpenRemix mode (a folder addon; it overrides the Workshop copy's files) |
+| `garrysmod/addons/gmxr-openremix/` | GMXR's Lua with the OpenRemix mode (a folder addon over the Workshop addon) |
 | `garrysmod/lua/bin/gmcl_vrmod_win64.dll` | The binary module, x64 |
 | `bin/win64/openxr_loader.dll` | The OpenXR loader (Khronos 1.1.65) |
 
 ## Setup (Garry's Mod RTX, x64)
 
-1. **Back up first:** keep a copy of `garrysmod/lua/bin/gmcl_vrmod_win64.dll` if you have one.
+1. **Subscribe to [GMXR on the Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3846308416).**
+   It has files this repo doesn't: the ARC9, TacRP and TFA weapon-base support, fonts, a
+   model and sounds. The folder addon from the zip overrides the Lua files they share.
+2. **Back up first:** keep a copy of `garrysmod/lua/bin/gmcl_vrmod_win64.dll` if you have one.
    Then extract the zip over the `GarrysModRTX` folder.
-2. **OpenRemix with OpenXR support:** you need a build with OpenXR stereo
+3. **OpenRemix with OpenXR support:** you need a build with OpenXR stereo
    ([docs/features/openxr.md](https://github.com/OpenRenderCollective/OpenRemix/blob/main/docs/features/openxr.md)).
    In `GarrysModRTX/openremix/profiles/Default.conf`, add:
    ```
    rtx.native.xr.enable = 1
    ```
-3. **Headset:** start your OpenXR runtime (SteamVR, Meta Quest Link, ...) before the game.
+4. **Headset:** start your OpenXR runtime (SteamVR, Meta Quest Link, ...) before the game.
    OpenRemix creates the XR session at startup and logs why if it can't.
-4. **Start VR:** run `vrmod_start` in the console, or use the VRMod menu, as with GMXR.
+5. **Start VR:** run `vrmod_start` in the console, or use the VRMod menu, as with GMXR.
 
 **Spawn-menu and mirror panels:** the menus GMXR draws into render targets need a SourcePT
 build that reads 2D render targets before anything requests them

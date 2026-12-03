@@ -87,6 +87,10 @@ local function Settled(a, b)
     return d <= SETTLE_ANG and d >= -SETTLE_ANG
 end
 local capMdl, capFrame, capN, capPos, capAng = nil, -1, 0, nil, nil
+-- Rigid muzzles: a model's muzzle offset, once it has held still, is kept
+-- ([model] = {Pos, Ang} | false) instead of reading the bones every frame.
+local rigidOn = true
+local muzLocal = {}
 concommand.Add("vrmod_muzzle_recapture", function()
     muzLocal, capMdl, capN = {}, nil, 0
 end, nil, "Forget the cached rigid muzzle offsets and measure them again")

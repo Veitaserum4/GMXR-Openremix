@@ -61,6 +61,12 @@ surface.CreateFont("vrmod_Verdana37", {
 local WHEEL_FONT = "vrmod_font_normal"
 local WHEEL_FONT_MID = "vrmod_font_mid"
 local WHEEL_FONT_SMALL = "vrmod_font_small"
+-- Menus on the left hand (vrmod_menu_hand 1; the settings panel makes it).
+local function MenuOnLeft()
+	local cv = GetConVar("vrmod_menu_hand")
+	return cv ~= nil and cv:GetBool()
+end
+
 local function RebuildWheelFonts(family)
 	local tag = family:gsub("%s", "")
 	WHEEL_FONT = "vrmod_wfn_" .. tag
@@ -275,7 +281,7 @@ local function OpenWheel()
 
 	-- Position panel
 	local tmpAng = Angle(0, g_VR.tracking.hmd.ang.yaw - 90, 60)
-	local rh = cv_hand:GetBool() and g_VR.tracking.pose_lefthand or g_VR.tracking.pose_righthand
+	local rh = MenuOnLeft() and g_VR.tracking.pose_lefthand or g_VR.tracking.pose_righthand
 	local pos, ang = WorldToLocal(
 		rh.pos + rh.ang:Forward() * 7 + tmpAng:Right() * -3.68 + tmpAng:Forward() * -5.45,
 		tmpAng, g_VR.origin, g_VR.originAngle)
@@ -534,7 +540,7 @@ local function OpenGrid()
 
 	-- Position panel (legacy offsets, relative to chosen hand)
 	local tmpAng = Angle(0, g_VR.tracking.hmd.ang.yaw - 90, 45)
-	local rhPos = cv_hand:GetBool() and g_VR.tracking.pose_lefthand.pos or g_VR.tracking.pose_righthand.pos
+	local rhPos = MenuOnLeft() and g_VR.tracking.pose_lefthand.pos or g_VR.tracking.pose_righthand.pos
 	local pos, ang = WorldToLocal(
 		rhPos + tmpAng:Forward() * -9 + tmpAng:Right() * -11 + tmpAng:Up() * -7,
 		tmpAng, g_VR.origin, g_VR.originAngle)

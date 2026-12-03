@@ -1137,14 +1137,14 @@ end
 				-- An error in a frame's update shows in the Problems menu but
 				-- doesn't cost the frame its view (the headset would hold the
 				-- runtime's last image: the sky).
-				xpcall(function()
-					VRMOD_UpdatePosesAndActions()
-					UpdateTracking()
-					UpdateCollisionsAndWepPos()
-					HandleInput()
-					VRUtilNetUpdateLocalPly()
-					UpdateViewFromEntity()
-				end, ErrorNoHaltWithStack)
+				-- Each step on its own, so one failing doesn't take input or
+				-- networking with it.
+				xpcall(VRMOD_UpdatePosesAndActions, ErrorNoHaltWithStack)
+				xpcall(UpdateTracking, ErrorNoHaltWithStack)
+				xpcall(UpdateCollisionsAndWepPos, ErrorNoHaltWithStack)
+				xpcall(HandleInput, ErrorNoHaltWithStack)
+				xpcall(VRUtilNetUpdateLocalPly, ErrorNoHaltWithStack)
+				xpcall(UpdateViewFromEntity, ErrorNoHaltWithStack)
 				PerformRenderViews()
 				return
 			end

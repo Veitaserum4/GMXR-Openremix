@@ -1,0 +1,70 @@
+# Builds the x64 module (with its OpenRemix mode) and packages it with the
+# Lua addon. Every push and pull request uploads the package as an artifact;
+# a pushed tag (v*) also publishes it as a release.
+name: Build
+
+on:
+  push:
+    branches: [main, openremix]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  OPENXR_RELEASE: release-1.1.65
+  OPENXR_VERSION: 1.1.65
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      # Headers (with openxr_platform.h), the x64 import library and the loader.
+      - name: OpenXR SDK
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download $env:OPENXR_RELEASE -R KhronosGroup/OpenXR-SDK-Source `
+            -p "openxr_loader_windows-$env:OPENXR_VERSION.zip" -D "$env:RUNNER_TEMP"
+          Expand-Archive "$env:RUNNER_TEMP/openxr_loader_windows-$env:OPENXR_VERSION.zip" "$env:RUNNER_TEMP/openxr"
+
+      - name: Build gmcl_vrmod_win64.dll
+        shell: cmd
+        working-directory: Module and all the stuff to compile yourself
+        run: |
+          mkdir build
+          cl -MT -nologo -Oi -O2 -W3 /wd4996 /I "%RUNNER_TEMP%\openxr\include" /I deps src\vrmod.cpp /Fobuild\ ^
+            /link -INCREMENTAL:NO -opt:ref d3d11.lib USER32.LIB Shell32.lib ^
+            /LIBPATH:"%RUNNER_TEMP%\openxr\x64\lib" openxr_loader.lib /DLL /out:build\gmcl_vrmod_win64.dll
+
+      # Laid out as the game folder (GarrysMod or GarrysModRTX): extract over it.
+      - name: Package
+        shell: pwsh
+        run: |
+          $root = "package"
+          New-Item -ItemType Directory -Force "$root/garrysmod/lua/bin", "$root/garrysmod/addons", "$root/bin/win64" | Out-Null
+          Copy-Item "Module and all the stuff to compile yourself/build/gmcl_vrmod_win64.dll" "$root/garrysmod/lua/bin/"
+          Copy-Item -Recurse gmxr "$root/garrysmod/addons/gmxr-openremix"
+          Copy-Item "$env:RUNNER_TEMP/openxr/x64/bin/openxr_loader.dll" "$root/bin/win64/"
+          Compress-Archive -Path "$root/*" -DestinationPath GMXR-OpenRemix-win64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GMXR-OpenRemix-win64
+          path: package/
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: GMXR-OpenRemix-win64.zip
+          generate_release_notes: true
